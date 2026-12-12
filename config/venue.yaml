@@ -1,0 +1,45 @@
+# 示範場館「夜航 Lounge」：包廂、營業時段、清潔緩衝與訂金規則
+# 場館、包廂名稱與金額皆為虛構示範資料，與任何真實店家無關。
+
+name: 夜航 Lounge
+timezone: Asia/Taipei
+
+# 營業時段跨午夜：19:00 開店、隔日 03:00 打烊
+# 以「營業日」為單位計算：凌晨 01:00 的訂位算在前一天的營業日
+open: "19:00"
+close: "03:00"
+
+# 訂位的時間刻度（分鐘）。包廂佔用以這個刻度登記在資料庫，
+# 用唯一鍵擋掉同一間包廂同一格被重複訂走，所以訂位時間需對齊刻度。
+slot_minutes: 30
+
+# 換場清潔緩衝：上一組結束後這段時間內不排下一組
+cleaning_buffer_minutes: 30
+
+# 一筆訂位的預設時長
+default_duration_minutes: 120
+
+# 訂金規則：達到 party_size_from 人數或訂 VIP 包廂時收訂金
+# 金額取「每人訂金 × 人數」與「VIP 最低訂金」的較大者
+deposit:
+  party_size_from: 8
+  per_person: 300
+  vip_minimum: 2000
+
+rooms:
+  - id: A
+    name: 星港廳
+    capacity: 6
+  - id: B
+    name: 浪聲廳
+    capacity: 8
+  - id: C
+    name: 潮間廳
+    capacity: 12
+  - id: D
+    name: 燈塔廳
+    capacity: 16
+  - id: V
+    name: 夜航 VIP
+    capacity: 20
+    vip: true

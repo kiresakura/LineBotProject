@@ -1,7 +1,8 @@
 """
 訊息處理流程（Webhook 與本機示範共用；不直接呼叫 LINE API，回傳要回覆的 LINE 訊息物件或 None）
 
-一對一聊天：管理指令 → 群組名冊指令（有開啟時）→ 固定關鍵字 → FAQ → AI 回答（有開啟時）→ 轉真人
+一對一聊天：管理指令 → 包廂訂位對話（有開啟時）→ 群組名冊指令（有開啟時）
+            → 固定關鍵字 → FAQ → AI 回答（有開啟時）→ 轉真人
 群組／多人聊天室：只處理群組名冊指令，其他訊息不回覆以免洗版；管理指令只能在一對一聊天使用
 """
 
@@ -13,9 +14,13 @@ from linebot.v3.messaging import TextMessage
 from support_bot import database as db
 from support_bot import roster
 from support_bot.ai import AiAnswerer, OpenAICompatibleClient
+from support_bot.booking_chat import ADMIN_COMMANDS as BOOKING_ADMIN_COMMANDS
+from support_bot.booking_chat import BookingChat
+from support_bot.booking_parser import AiParser, RuleParser
 from support_bot.faq import load_faq
 from support_bot.handoff import LinePushNotifier, LogNotifier
 from support_bot.rules import load_rules
+from support_bot.venue import load_venue
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +30,7 @@ ADMIN_COMMANDS = ('/待處理', '/完成')
 
 class SupportBot:
     def __init__(self, faq, rules, notifier, admin_user_ids=frozenset(), roster_enabled=False, answerer=None,
-                 clock=None):
+                 clock=None, booking=None):
         self.faq = faq
         self.rules = rules
         self.notifier = notifier
@@ -33,6 +38,7 @@ class SupportBot:
         self.roster_enabled = roster_enabled
         self.answerer = answerer
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.booking = booking  # BookingChat；None 代表沒開包廂訂位
 
     def reply(self, user_id: str, display_name: str, text: str, chat_type: str = PRIVATE_CHAT):
         """
@@ -44,6 +50,17 @@ class SupportBot:
 
         if is_private and command and command[0] in ADMIN_COMMANDS:
             return self.admin_command(user_id, *command)
+
+        if is_private and self.booking and command and command[0] in BOOKING_ADMIN_COMMANDS:
+            if user_id not in self.admin_user_ids:
+                return TextMessage(text='❌ 此指令僅限管理員使用')
+            return self.booking.admin_command(*command, self.local_now())
+
+        # 訂位對話放在 FAQ 之前：「訂包廂」要進入多輪訂位流程，而不是回一段 FAQ 說明
+        if is_private and self.booking and not command:
+            reply = self.booking.handle(user_id, display_name, text, self.local_now())
+            if reply is not None:
+                return reply
 
         if self.roster_enabled:
             reply = roster.handle_text(user_id, display_name, text, frozenset(self.admin_user_ids))
@@ -67,6 +84,16 @@ class SupportBot:
                 return TextMessage(text=ai_reply)
 
         return self.hand_off(user_id, display_name, text)
+
+    def local_now(self):
+        """場館當地時間（不帶時區）；訂位的時間一律用這個基準"""
+        return self.booking.venue.local_now(self.clock())
+
+    def send_due_reminders(self):
+        """送出今晚即將到場的到店提醒；由排程或示範的模擬時鐘呼叫"""
+        if not self.booking:
+            return []
+        return self.booking.send_reminders(self.local_now())
 
     def hand_off(self, user_id: str, display_name: str, text: str):
         """記錄到待處理清單、通知管理員，並依營業時間回覆顧客"""
@@ -124,12 +151,20 @@ def build_bot(settings, push=None, clock=None) -> SupportBot:
         raise ValueError(f'HANDOFF_NOTIFIER 只能是 log 或 line_push，收到「{settings.handoff_notifier}」')
 
     faq = load_faq(settings.faq_file)
-    answerer = None
+    client = None
     if settings.ai_enabled:
         if not settings.ai_model:
             raise ValueError('AI_ENABLED=true 時需要設定 AI_MODEL')
         client = OpenAICompatibleClient(settings.ai_base_url, settings.ai_api_key, settings.ai_model)
-        answerer = AiAnswerer(client, faq)
+
+    booking = None
+    if settings.booking_enabled:
+        venue = load_venue(settings.venue_file)
+        # 預設用規則解析器（離線可用）；有開 AI 才改用模型抽欄位，抽不到時仍退回規則
+        parser = RuleParser(venue)
+        if client:
+            parser = AiParser(client, parser)
+        booking = BookingChat(venue, parser, notifier=notifier)
 
     return SupportBot(
         faq=faq,
@@ -137,6 +172,7 @@ def build_bot(settings, push=None, clock=None) -> SupportBot:
         notifier=notifier,
         admin_user_ids=settings.admin_user_ids,
         roster_enabled=settings.roster_enabled,
-        answerer=answerer,
+        answerer=AiAnswerer(client, faq) if client else None,
         clock=clock,
+        booking=booking,
     )

@@ -124,6 +124,55 @@ def init_db():
                 received_at BIGINT NOT NULL
             )
         ''')
+
+        # 建立 bookings 表（包廂訂位；時間存場館當地時間的「YYYY-MM-DD HH:MM」）
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS bookings (
+                id SERIAL PRIMARY KEY,
+                code VARCHAR(8) UNIQUE NOT NULL,
+                room_id VARCHAR(20) NOT NULL,
+                line_user_id VARCHAR(50) NOT NULL,
+                display_name VARCHAR(100),
+                party_size INTEGER NOT NULL,
+                business_day VARCHAR(10) NOT NULL,
+                starts_at VARCHAR(16) NOT NULL,
+                ends_at VARCHAR(16) NOT NULL,
+                status VARCHAR(16) NOT NULL,
+                deposit INTEGER NOT NULL DEFAULT 0,
+                reminded_at VARCHAR(16),
+                created_at VARCHAR(16) NOT NULL
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_bookings_business_day
+            ON bookings (business_day)
+        ''')
+
+        # 建立 booking_slots 表（訂位佔用的時間格，含換場清潔緩衝）
+        # (room_id, slot) 為主鍵：同一間包廂同一格只能存在一筆，
+        # 兩個人同時搶同一時段時，第二筆 INSERT 會違反約束而整筆交易回滾。
+        # 這是「不重複訂位」在資料庫層的保證，不依賴應用層先查再寫。
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS booking_slots (
+                room_id VARCHAR(20) NOT NULL,
+                slot VARCHAR(16) NOT NULL,
+                booking_id INTEGER NOT NULL,
+                PRIMARY KEY (room_id, slot)
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_booking_slots_booking
+            ON booking_slots (booking_id)
+        ''')
+
+        # 建立 booking_drafts 表（訂位對話還缺欄位時的暫存狀態，一位客人一筆）
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS booking_drafts (
+                line_user_id VARCHAR(50) PRIMARY KEY,
+                draft TEXT NOT NULL,
+                updated_at VARCHAR(16) NOT NULL
+            )
+        ''')
     print("資料庫初始化完成")
 
 

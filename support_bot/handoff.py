@@ -20,6 +20,10 @@ class LogNotifier:
     def notify(self, request: dict) -> None:
         logger.warning(describe(request))
 
+    def push_to(self, user_id: str, text: str) -> None:
+        """送給特定使用者（例如到店提醒）；這個管道沒有 LINE 權杖，只能寫 log"""
+        logger.warning('推播給 %s｜%s', user_id, text.replace('\n', ' / '))
+
 
 class LinePushNotifier:
     def __init__(self, push, admin_user_ids):
@@ -31,3 +35,6 @@ class LinePushNotifier:
         message = TextMessage(text=f"🔔 {describe(request)}\n\n處理完請回覆 /完成 {request['id']}")
         for user_id in self.admin_user_ids:
             self.push(user_id, message)
+
+    def push_to(self, user_id: str, text: str) -> None:
+        self.push(user_id, TextMessage(text=text))
